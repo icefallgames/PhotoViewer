@@ -1,0 +1,11 @@
+[package]
+name = "photo_viewer"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+egui = "0.35.0"
+egui-wgpu = "0.35.0"
+egui-winit = "0.35.0"
+pollster = "1.0.3"
+winit = "0.30.13"
