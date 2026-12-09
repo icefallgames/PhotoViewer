@@ -1,4 +1,4 @@
-﻿// Hide the console window in release builds.
+// Hide the console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod photo;
@@ -29,7 +29,8 @@ struct Gpu {
 
 impl Gpu {
     fn new(window: Arc<Window>) -> Self {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let instance =
+            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
         let surface = instance
             .create_surface(window.clone())
             .expect("failed to create surface");
@@ -165,7 +166,8 @@ impl AppState {
             .map_or(Duration::MAX, |v| v.repaint_delay);
 
         let surface_texture = match self.gpu.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 let (w, h) = (self.gpu.config.width, self.gpu.config.height);
                 self.gpu.resize(w, h);

@@ -23,11 +23,7 @@ impl Photo {
         max_texture_side: u32,
     ) -> Result<Self, image::ImageError> {
         let image = decode(path, max_texture_side)?;
-        let texture = ctx.load_texture(
-            path.to_string_lossy(),
-            image,
-            egui::TextureOptions::LINEAR,
-        );
+        let texture = ctx.load_texture(path.to_string_lossy(), image, egui::TextureOptions::LINEAR);
         Ok(Self {
             path: path.to_path_buf(),
             texture,
@@ -60,5 +56,8 @@ fn decode(path: &Path, max_side: u32) -> Result<egui::ColorImage, image::ImageEr
 
     let rgba = image.into_rgba8();
     let size = [rgba.width() as usize, rgba.height() as usize];
-    Ok(egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        size,
+        rgba.as_raw(),
+    ))
 }
