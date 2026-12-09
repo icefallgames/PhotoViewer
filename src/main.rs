@@ -1,6 +1,7 @@
 // Hide the console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod folder;
 mod photo;
 mod viewer;
 
@@ -29,18 +30,23 @@ struct Gpu {
 
 impl Gpu {
     fn new(window: Arc<Window>) -> Self {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = instance
-            .create_surface(window.clone())
-            .expect("failed to create surface");
-
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::default(),
-            force_fallback_adapter: false,
-            compatible_surface: Some(&surface),
-        }))
-        .expect("no suitable GPU adapter found");
+        // DirectX 12 is the best fit on Windows: it presents through the Windows compositor,
+        // so resizing stays smooth. Vulkan (which wgpu would otherwise pick on many GPUs)
+        // shows stretched stale frames while the window is being resized.
+        // The WGPU_BACKEND environment variable overrides this, e.g. WGPU_BACKEND=vulkan.
+        let preferred = if cfg!(windows) {
+            wgpu::Backends::DX12
+        } else {
+            wgpu::Backends::PRIMARY
+        };
+        let (surface, adapter) = Self::create_surface_and_adapter(&window, preferred)
+            .or_else(|| Self::create_surface_and_adapter(&window, wgpu::Backends::all()))
+            .expect("no suitable GPU adapter found");
+        #[cfg(debug_assertions)]
+        {
+            let info = adapter.get_info();
+            eprintln!("GPU: {} ({:?})", info.name, info.backend);
+        }
 
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("photo_viewer device"),
@@ -66,7 +72,8 @@ impl Gpu {
             width: size.width.max(1),
             height: size.height.max(1),
             present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 2,
+            // Keep at most one frame queued, so what's on screen tracks resizes and input closely.
+            desired_maximum_frame_latency: 1,
             alpha_mode: caps.alpha_modes[0],
             view_formats: vec![],
         };
@@ -78,6 +85,23 @@ impl Gpu {
             queue,
             config,
         }
+    }
+
+    fn create_surface_and_adapter(
+        window: &Arc<Window>,
+        backends: wgpu::Backends,
+    ) -> Option<(wgpu::Surface<'static>, wgpu::Adapter)> {
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
+        descriptor.backends = backends;
+        let instance = wgpu::Instance::new(descriptor.with_env());
+        let surface = instance.create_surface(window.clone()).ok()?;
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::default(),
+            force_fallback_adapter: false,
+            compatible_surface: Some(&surface),
+        }))
+        .ok()?;
+        Some((surface, adapter))
     }
 
     fn resize(&mut self, width: u32, height: u32) {
@@ -276,25 +300,33 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 state.gpu.resize(size.width, size.height);
-                state.window.request_redraw();
-            }
-            WindowEvent::RedrawRequested => {
-                let delay = state.redraw();
-                if delay.is_zero() {
-                    state.window.request_redraw();
-                    event_loop.set_control_flow(ControlFlow::Wait);
-                } else if let Some(when) = Instant::now().checked_add(delay) {
-                    event_loop.set_control_flow(ControlFlow::WaitUntil(when));
-                } else {
-                    event_loop.set_control_flow(ControlFlow::Wait);
+                // Draw the new size right away, while Windows is still handling the resize.
+                // Waiting for a separate redraw request lets Windows show the old frame
+                // stretched to the new size first, which makes the photo jiggle.
+                if size.width > 0 && size.height > 0 {
+                    paint(state, event_loop);
                 }
             }
-            _ => {}
+            WindowEvent::RedrawRequested => paint(state, event_loop),
+            _ => {
+                if response.repaint {
+                    state.window.request_redraw();
+                }
+            }
         }
+    }
+}
 
-        if response.repaint {
-            state.window.request_redraw();
-        }
+/// Draws a frame, then schedules the next one for when egui wants it.
+fn paint(state: &mut AppState, event_loop: &ActiveEventLoop) {
+    let delay = state.redraw();
+    if delay.is_zero() {
+        state.window.request_redraw();
+        event_loop.set_control_flow(ControlFlow::Wait);
+    } else if let Some(when) = Instant::now().checked_add(delay) {
+        event_loop.set_control_flow(ControlFlow::WaitUntil(when));
+    } else {
+        event_loop.set_control_flow(ControlFlow::Wait);
     }
 }
 

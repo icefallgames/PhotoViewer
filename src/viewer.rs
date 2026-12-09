@@ -2,8 +2,9 @@
 
 use std::path::PathBuf;
 
-use egui::{Pos2, Rect, Vec2};
+use egui::{Key, Pos2, Rect, Vec2};
 
+use crate::folder::{self, Direction};
 use crate::photo::Photo;
 
 /// Largest zoom, in screen pixels per photo pixel.
@@ -14,6 +15,8 @@ const WHEEL_ZOOM_STEP: f32 = 1.2;
 const POINTS_PER_WHEEL_NOTCH: f32 = 50.0;
 
 pub struct Viewer {
+    /// The file being shown, even if it failed to load, so arrow keys can move on from it.
+    current: Option<PathBuf>,
     photo: Option<Photo>,
     /// Message shown when the last photo failed to load.
     error: Option<String>,
@@ -35,6 +38,7 @@ struct View {
 impl Viewer {
     pub fn new(initial_path: Option<PathBuf>, max_texture_side: u32) -> Self {
         Self {
+            current: None,
             photo: None,
             error: None,
             pending: initial_path,
@@ -45,7 +49,7 @@ impl Viewer {
 
     /// Window title for the current state.
     pub fn title(&self) -> String {
-        match self.photo.as_ref().and_then(|p| p.path.file_name()) {
+        match self.current.as_ref().and_then(|path| path.file_name()) {
             Some(name) => format!("{} - {}", name.to_string_lossy(), crate::WINDOW_TITLE),
             None => crate::WINDOW_TITLE.to_owned(),
         }
@@ -57,6 +61,25 @@ impl Viewer {
         if dropped.is_some() {
             self.pending = dropped;
         }
+
+        // Left/right arrows step through the photos in the current photo's folder.
+        let direction = ui.input(|i| {
+            if i.key_pressed(Key::ArrowRight) {
+                Some(Direction::Next)
+            } else if i.key_pressed(Key::ArrowLeft) {
+                Some(Direction::Previous)
+            } else {
+                None
+            }
+        });
+        if let (Some(direction), Some(current), None) = (direction, &self.current, &self.pending) {
+            match folder::neighbor(current, direction) {
+                Ok(next) => self.pending = next,
+                // The folder may have been deleted or become unreachable: stay put.
+                Err(err) => eprintln!("Couldn't read {}: {err}", current.display()),
+            }
+        }
+
         if let Some(path) = self.pending.take() {
             self.open(ui.ctx(), path);
         }
@@ -86,6 +109,7 @@ impl Viewer {
             }
         }
         self.view = View::default();
+        self.current = Some(path);
     }
 }
 

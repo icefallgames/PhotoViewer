@@ -1,6 +1,6 @@
 //! Loading photos from disk into egui textures.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use image::imageops::FilterType;
 use image::metadata::Orientation;
@@ -8,7 +8,6 @@ use image::{DynamicImage, ImageDecoder, ImageReader};
 
 /// A decoded photo uploaded to the GPU.
 pub struct Photo {
-    pub path: PathBuf,
     pub texture: egui::TextureHandle,
 }
 
@@ -24,10 +23,7 @@ impl Photo {
     ) -> Result<Self, image::ImageError> {
         let image = decode(path, max_texture_side)?;
         let texture = ctx.load_texture(path.to_string_lossy(), image, egui::TextureOptions::LINEAR);
-        Ok(Self {
-            path: path.to_path_buf(),
-            texture,
-        })
+        Ok(Self { texture })
     }
 
     /// Size of the photo in pixels.
