@@ -1,6 +1,10 @@
 ﻿// Hide the console window in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod photo;
+mod viewer;
+
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -10,6 +14,8 @@ use winit::dpi::LogicalSize;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
+
+use viewer::Viewer;
 
 const WINDOW_TITLE: &str = "Photo Viewer";
 
@@ -91,10 +97,13 @@ struct AppState {
     egui_ctx: egui::Context,
     egui_winit: egui_winit::State,
     egui_renderer: egui_wgpu::Renderer,
+    viewer: Viewer,
+    /// The title currently shown, so it's only updated when it changes.
+    title: String,
 }
 
 impl AppState {
-    fn new(event_loop: &ActiveEventLoop) -> Self {
+    fn new(event_loop: &ActiveEventLoop, initial_path: Option<PathBuf>) -> Self {
         let attributes = Window::default_attributes()
             .with_title(WINDOW_TITLE)
             .with_inner_size(LogicalSize::new(1280.0, 800.0))
@@ -107,6 +116,7 @@ impl AppState {
         );
 
         let gpu = Gpu::new(window.clone());
+        let max_texture_side = gpu.device.limits().max_texture_dimension_2d;
 
         let egui_ctx = egui::Context::default();
         let egui_winit = egui_winit::State::new(
@@ -115,7 +125,7 @@ impl AppState {
             &window,
             Some(window.scale_factor() as f32),
             None,
-            Some(gpu.device.limits().max_texture_dimension_2d as usize),
+            Some(max_texture_side as usize),
         );
         let egui_renderer = egui_wgpu::Renderer::new(
             &gpu.device,
@@ -129,20 +139,22 @@ impl AppState {
             egui_ctx,
             egui_winit,
             egui_renderer,
+            viewer: Viewer::new(initial_path, max_texture_side),
+            title: WINDOW_TITLE.to_owned(),
         }
-    }
-
-    /// Builds the UI.
-    fn ui(ui: &mut egui::Ui) {
-        egui::CentralPanel::default_margins().show(ui, |_ui| {
-            // Empty for now: the photo view goes here.
-        });
     }
 
     /// Runs egui and draws a frame. Returns how long egui wants to wait before the next repaint.
     fn redraw(&mut self) -> Duration {
         let raw_input = self.egui_winit.take_egui_input(&self.window);
-        let full_output = self.egui_ctx.run_ui(raw_input, Self::ui);
+        let viewer = &mut self.viewer;
+        let full_output = self.egui_ctx.run_ui(raw_input, |ui| viewer.ui(ui));
+
+        let title = self.viewer.title();
+        if title != self.title {
+            self.window.set_title(&title);
+            self.title = title;
+        }
 
         self.egui_winit
             .handle_platform_output(&self.window, full_output.platform_output);
@@ -229,15 +241,16 @@ impl AppState {
     }
 }
 
-#[derive(Default)]
 struct App {
     state: Option<AppState>,
+    /// Photo passed on the command line, e.g. by "Open with" in Explorer.
+    initial_path: Option<PathBuf>,
 }
 
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.is_none() {
-            self.state = Some(AppState::new(event_loop));
+            self.state = Some(AppState::new(event_loop, self.initial_path.take()));
         }
     }
 
@@ -287,6 +300,9 @@ fn main() {
     let event_loop = EventLoop::new().expect("failed to create event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
     event_loop
-        .run_app(&mut App::default())
+        .run_app(&mut App {
+            state: None,
+            initial_path: std::env::args_os().nth(1).map(PathBuf::from),
+        })
         .expect("event loop error");
 }
